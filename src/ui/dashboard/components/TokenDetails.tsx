@@ -5,7 +5,6 @@ import { TimelineView } from './TimelineView';
 import { formatJSON, copyToClipboard } from '../../../shared/utils';
 import { TokenActivity } from './TokenActivity';
 
-
 interface Props {
   token: ITokenData;
   onClose: () => void;
@@ -14,6 +13,27 @@ interface Props {
 
 export const TokenDetails: React.FC<Props> = ({ token, onClose, onSendToRepeater }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'payload' | 'header' | 'semantics' | 'activity'>('overview');
+  const [showCopyFeedback, setShowCopyFeedback] = useState(false);
+
+  // تابع تولید متن برای هوش مصنوعی
+  const handleCopyIssues = async () => {
+    if (token.securityIssues.length === 0) return;
+
+    const promptText = [
+      `I am analyzing a JWT (JSON Web Token) with the following characteristics:`,
+      `- Algorithm: ${token.header.alg}`,
+      `- Source: ${token.source}`,
+      `- Privilege Level: ${token.claimAnalysis.privilegeAnalysis.privilegeLevel}`,
+      `\nIt has the following security issues. Please explain the risks and provide remediation steps for each:`,
+      `\n${token.securityIssues.map((issue, index) => (
+        `${index + 1}. [${issue.severity.toUpperCase()}] ${issue.message}\n   Code: ${issue.code}\n   Description: ${issue.description}`
+      )).join('\n\n')}`
+    ].join('\n');
+
+    await copyToClipboard(promptText);
+    setShowCopyFeedback(true);
+    setTimeout(() => setShowCopyFeedback(false), 2000);
+  };
 
   return (
     <div className="h-full flex flex-col bg-gray-900 animate-fadeIn">
@@ -76,7 +96,27 @@ export const TokenDetails: React.FC<Props> = ({ token, onClose, onSendToRepeater
               </section>
 
               <section>
-                <h3 className="text-sm font-bold text-gray-400 uppercase mb-3">Detected Issues</h3>
+                {/* Header Section with Copy Button */}
+                <div className="flex justify-between items-center mb-3">
+                  <h3 className="text-sm font-bold text-gray-400 uppercase">Detected Issues</h3>
+                  {token.securityIssues.length > 0 && (
+                    <button 
+                      onClick={handleCopyIssues}
+                      className={`text-xs flex items-center gap-1 transition-colors px-2 py-1 rounded border ${
+                        showCopyFeedback 
+                          ? 'text-green-400 border-green-500 bg-green-900/20' 
+                          : 'text-blue-400 border-blue-500/30 hover:bg-blue-900/20'
+                      }`}
+                    >
+                      {showCopyFeedback ? (
+                        <>✅ Copied for AI</>
+                      ) : (
+                        <>🤖 Copy for AI Analysis</>
+                      )}
+                    </button>
+                  )}
+                </div>
+
                 <div className="space-y-2">
                   {token.securityIssues.map((issue, idx) => (
                     <div key={idx} className={`p-3 rounded border bg-opacity-10 ${
@@ -162,10 +202,13 @@ export const TokenDetails: React.FC<Props> = ({ token, onClose, onSendToRepeater
         {/* TAB: SEMANTICS */}
         {activeTab === 'semantics' && (
            <div className="space-y-4">
+              
+              {/* 1. Privilege Analysis */}
               <div className="bg-gray-800 p-4 rounded border border-gray-700">
-                <h3 className="text-white font-bold mb-4">Semantic Analysis</h3>
+                <h3 className="text-white font-bold mb-4 flex items-center gap-2">
+                  <span>🔑</span> Privilege Analysis
+                </h3>
                 
-                {/* Privilege Analysis */}
                 <div className="mb-4">
                   <div className="text-xs text-gray-500 uppercase mb-1">Privilege Level</div>
                   <div className="flex items-center gap-2">
@@ -177,28 +220,98 @@ export const TokenDetails: React.FC<Props> = ({ token, onClose, onSendToRepeater
                        {token.claimAnalysis.privilegeAnalysis.privilegeLevel}
                      </span>
                      {token.claimAnalysis.privilegeAnalysis.hasWildcard && (
-                       <span className="text-red-400 text-xs">⚠️ Wildcard Detected</span>
+                       <span className="text-red-400 text-xs font-bold border border-red-500 px-2 rounded">⚠️ Wildcard</span>
                      )}
                   </div>
                 </div>
+              </div>
 
-                {/* Claim Coverage */}
+              {/* 2. Token Binding (NEW) */}
+              <div className="bg-gray-800 p-4 rounded border border-gray-700">
+                <h3 className="text-white font-bold mb-4 flex items-center gap-2">
+                  <span>🔗</span> Token Binding
+                </h3>
+                
+                <div className="grid grid-cols-2 gap-4">
+                   <div>
+                      <div className="text-xs text-gray-500 uppercase mb-1">Mechanism</div>
+                      <div className={`text-sm font-mono ${
+                         token.claimAnalysis.tokenBinding.isBound ? 'text-green-400' : 'text-yellow-400'
+                      }`}>
+                         {token.claimAnalysis.tokenBinding.mechanism.toUpperCase()}
+                      </div>
+                   </div>
+                   <div>
+                      <div className="text-xs text-gray-500 uppercase mb-1">Status</div>
+                      {token.claimAnalysis.tokenBinding.isBound ? (
+                         <span className="text-green-400 text-sm flex items-center gap-1">
+                            🔒 Bound to Client
+                         </span>
+                      ) : (
+                         <span className="text-yellow-400 text-sm flex items-center gap-1">
+                            🔓 Bearer Token (Unbound)
+                         </span>
+                      )}
+                   </div>
+                </div>
+              </div>
+
+              {/* 3. OIDC Compliance (NEW) */}
+              <div className="bg-gray-800 p-4 rounded border border-gray-700">
+                <h3 className="text-white font-bold mb-4 flex items-center gap-2">
+                   <span>🆔</span> OIDC Compliance
+                </h3>
+
                 <div className="mb-4">
-                   <div className="text-xs text-gray-500 uppercase mb-1">Standard Claim Coverage</div>
+                   <div className="flex justify-between items-center mb-1">
+                      <div className="text-xs text-gray-500 uppercase">Compliance Score</div>
+                      <div className="text-xs font-bold">{token.claimAnalysis.oidcCompliance.complianceScore}%</div>
+                   </div>
                    <div className="w-full bg-gray-700 h-2 rounded-full">
                       <div 
-                        className={`h-full rounded-full ${token.claimAnalysis.claimCoverage.coverageScore > 80 ? 'bg-green-500' : 'bg-yellow-500'}`}
+                        className={`h-full rounded-full ${token.claimAnalysis.oidcCompliance.complianceScore > 80 ? 'bg-green-500' : 'bg-orange-500'}`}
+                        style={{width: `${token.claimAnalysis.oidcCompliance.complianceScore}%`}}
+                      ></div>
+                   </div>
+                </div>
+
+                {token.claimAnalysis.oidcCompliance.missingRequiredClaims.length > 0 ? (
+                  <div className="p-3 bg-red-900/20 border border-red-900/50 rounded">
+                    <span className="text-red-400 text-sm">Missing OIDC Claims:</span>
+                    <div className="flex gap-2 mt-1 flex-wrap">
+                      {token.claimAnalysis.oidcCompliance.missingRequiredClaims.map(c => (
+                        <span key={c} className="text-xs bg-black/30 px-2 py-1 rounded text-red-200 font-mono">{c}</span>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                   <div className="text-green-500 text-sm">✅ Standard OIDC claims present</div>
+                )}
+              </div>
+
+              {/* 4. Claim Coverage */}
+              <div className="bg-gray-800 p-4 rounded border border-gray-700">
+                <h3 className="text-white font-bold mb-4 flex items-center gap-2">
+                  <span>📊</span> Claim Coverage
+                </h3>
+                
+                <div className="mb-4">
+                   <div className="flex justify-between items-center mb-1">
+                      <div className="text-xs text-gray-500 uppercase">Standard Claim Score</div>
+                      <div className="text-xs font-bold">{token.claimAnalysis.claimCoverage.coverageScore}%</div>
+                   </div>
+                   <div className="w-full bg-gray-700 h-2 rounded-full">
+                      <div 
+                        className={`h-full rounded-full ${token.claimAnalysis.claimCoverage.coverageScore > 80 ? 'bg-blue-500' : 'bg-gray-500'}`}
                         style={{width: `${token.claimAnalysis.claimCoverage.coverageScore}%`}}
                       ></div>
                    </div>
-                   <div className="text-xs text-right mt-1 text-gray-400">{token.claimAnalysis.claimCoverage.coverageScore}%</div>
                 </div>
 
-                {/* Missing Recommended */}
                 {token.claimAnalysis.claimCoverage.missingRecommended.length > 0 && (
                   <div className="p-3 bg-yellow-900/20 border border-yellow-900/50 rounded">
-                    <span className="text-yellow-400 text-sm">Missing Recommended Claims:</span>
-                    <div className="flex gap-2 mt-1">
+                    <span className="text-yellow-400 text-sm">Missing Recommended:</span>
+                    <div className="flex gap-2 mt-1 flex-wrap">
                       {token.claimAnalysis.claimCoverage.missingRecommended.map(c => (
                         <span key={c} className="text-xs bg-black/30 px-2 py-1 rounded text-gray-300 font-mono">{c}</span>
                       ))}
@@ -206,11 +319,13 @@ export const TokenDetails: React.FC<Props> = ({ token, onClose, onSendToRepeater
                   </div>
                 )}
               </div>
+
            </div>
         )}
-		{activeTab === 'activity' && (
-		  <TokenActivity timeline={token.timeline} />
-		)}
+
+        {activeTab === 'activity' && (
+          <TokenActivity timeline={token.timeline} />
+        )}
       </div>
     </div>
   );
