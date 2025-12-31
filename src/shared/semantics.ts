@@ -1,0 +1,532 @@
+import { 
+  IClaimAnalysis, 
+  IStandardClaimStatus, 
+  ISemanticIssue, 
+  IPrivilegeAnalysis,
+  IContextValidation,
+  IClaimCoverage,
+  ISecurityIssue 
+} from './types';
+
+/**
+ * Claimهای استاندارد JWT
+ */
+const STANDARD_CLAIMS = ['iss', 'sub', 'aud', 'exp', 'nbf', 'iat', 'jti'];
+
+/**
+ * Claimهای توصیه‌شده
+ */
+const RECOMMENDED_CLAIMS = ['iss', 'sub', 'aud', 'exp', 'iat'];
+
+/**
+ * الگوهای privilege خطرناک
+ */
+const DANGEROUS_PRIVILEGE_PATTERNS = [
+  { pattern: /^\*$/, description: 'Full wildcard access' },
+  { pattern: /^admin:\*$/, description: 'Admin wildcard' },
+  { pattern: /^root$/i, description: 'Root access' },
+  { pattern: /^superuser$/i, description: 'Superuser access' },
+  { pattern: /\*:\*/, description: 'Double wildcard' },
+  { pattern: /^system$/i, description: 'System level access' },
+];
+
+/**
+ * تحلیل کامل Claims
+ */
+export const analyzeClaimSemantics = (
+  payload: any,
+  header: any,
+  domain: string
+): IClaimAnalysis => {
+  const standardClaims = analyzeStandardClaims(payload);
+  const semanticIssues = detectSemanticIssues(payload, header);
+  const privilegeAnalysis = analyzePrivileges(payload);
+  const contextValidation = validateContext(payload, domain);
+  const claimCoverage = analyzeClaimCoverage(payload);
+
+  return {
+    standardClaims,
+    semanticIssues,
+    privilegeAnalysis,
+    contextValidation,
+    claimCoverage
+  };
+};
+
+/**
+ * تحلیل Claimهای استاندارد
+ */
+const analyzeStandardClaims = (payload: any): IStandardClaimStatus => {
+  const now = Date.now() / 1000;
+
+  return {
+    iss: {
+      present: 'iss' in payload,
+      value: payload.iss,
+      valid: typeof payload.iss === 'string' && payload.iss.length > 0,
+      issues: !payload.iss ? ['Missing issuer'] : []
+    },
+    sub: {
+      present: 'sub' in payload,
+      value: payload.sub,
+      valid: typeof payload.sub === 'string' && payload.sub.length > 0,
+      issues: !payload.sub ? ['Missing subject'] : []
+    },
+    aud: {
+      present: 'aud' in payload,
+      value: payload.aud,
+      valid: payload.aud !== undefined && payload.aud !== null,
+      issues: analyzeAudienceIssues(payload.aud)
+    },
+    exp: {
+      present: 'exp' in payload,
+      value: payload.exp,
+      valid: typeof payload.exp === 'number' && payload.exp > now,
+      issues: analyzeExpirationIssues(payload.exp, payload.iat, now)
+    },
+    nbf: {
+      present: 'nbf' in payload,
+      value: payload.nbf,
+      valid: !payload.nbf || (typeof payload.nbf === 'number' && payload.nbf <= now),
+      issues: payload.nbf && payload.nbf > now ? ['Token not yet valid'] : []
+    },
+    iat: {
+      present: 'iat' in payload,
+      value: payload.iat,
+      valid: typeof payload.iat === 'number' && payload.iat <= now,
+      issues: analyzeIssuedAtIssues(payload.iat, now)
+    },
+    jti: {
+      present: 'jti' in payload,
+      value: payload.jti,
+      valid: typeof payload.jti === 'string' && payload.jti.length > 0,
+      issues: !payload.jti ? ['Missing JWT ID - replay attacks possible'] : []
+    }
+  };
+};
+
+/**
+ * تحلیل مشکلات audience
+ */
+const analyzeAudienceIssues = (aud: any): string[] => {
+  const issues: string[] = [];
+  
+  if (!aud) {
+    issues.push('Missing audience');
+    return issues;
+  }
+
+  const audiences = Array.isArray(aud) ? aud : [aud];
+  
+  audiences.forEach(a => {
+    if (typeof a === 'string') {
+      if (a === '*') issues.push('Wildcard audience detected');
+      if (a.includes('*')) issues.push(`Audience contains wildcard: ${a}`);
+      if (a === 'all' || a === 'any') issues.push(`Overly broad audience: ${a}`);
+    }
+  });
+
+  if (audiences.length > 5) {
+    issues.push(`Too many audiences (${audiences.length}) - potential over-scoping`);
+  }
+
+  return issues;
+};
+
+/**
+ * تحلیل مشکلات expiration
+ */
+const analyzeExpirationIssues = (exp: number | undefined, iat: number | undefined, now: number): string[] => {
+  const issues: string[] = [];
+
+  if (!exp) {
+    issues.push('No expiration - token never expires');
+    return issues;
+  }
+
+  if (exp <= now) {
+    issues.push('Token is expired');
+  }
+
+  // اگر iat داریم
+  if (iat) {
+    const lifetime = exp - iat;
+    if (lifetime > 86400 * 365) {
+      issues.push(`Excessive lifetime: ${Math.floor(lifetime / 86400)} days`);
+    } else if (lifetime > 86400 * 30) {
+      issues.push(`Long lifetime: ${Math.floor(lifetime / 86400)} days`);
+    }
+  } else {
+    // بدون iat، فقط exp
+    const distanceFromNow = exp - now;
+    if (distanceFromNow > 86400 * 365) {
+      issues.push(`Expiration very far in future: ${Math.floor(distanceFromNow / 86400)} days`);
+    }
+  }
+
+  return issues;
+};
+
+/**
+ * تحلیل مشکلات issued at
+ */
+const analyzeIssuedAtIssues = (iat: number | undefined, now: number): string[] => {
+  const issues: string[] = [];
+
+  if (!iat) {
+    issues.push('Missing issued-at timestamp');
+    return issues;
+  }
+
+  if (iat > now + 300) { // 5 دقیقه tolerance
+    issues.push('Token issued in the future');
+  }
+
+  const age = now - iat;
+  if (age > 86400 * 365) {
+    issues.push(`Token is very old: ${Math.floor(age / 86400)} days`);
+  }
+
+  return issues;
+};
+
+/**
+ * تشخیص مشکلات semantic
+ */
+const detectSemanticIssues = (payload: any, _header: any): ISemanticIssue[] => {
+  const issues: ISemanticIssue[] = [];
+
+  // بررسی فیلدهای privilege
+  const privilegeFields = ['scope', 'scopes', 'permissions', 'roles', 'role', 'grants', 'access'];
+  
+  privilegeFields.forEach(field => {
+    if (payload[field]) {
+      const value = payload[field];
+      const valueStr = JSON.stringify(value);
+
+      // Wildcard check
+      if (valueStr.includes('*')) {
+        issues.push({
+          claim: field,
+          issue: `Wildcard privilege detected in ${field}`,
+          severity: 'high',
+          recommendation: 'Use specific permissions instead of wildcards'
+        });
+      }
+
+      // Over-scoped check
+      if (Array.isArray(value) && value.length > 20) {
+        issues.push({
+          claim: field,
+          issue: `Too many ${field} (${value.length}) - possible over-scoping`,
+          severity: 'medium',
+          recommendation: 'Review and minimize permissions'
+        });
+      }
+
+      // Admin/root check
+      DANGEROUS_PRIVILEGE_PATTERNS.forEach(({ pattern, description }) => {
+        if (pattern.test(valueStr)) {
+          issues.push({
+            claim: field,
+            issue: `${description} detected in ${field}`,
+            severity: 'high',
+            recommendation: 'Avoid overly privileged tokens'
+          });
+        }
+      });
+    }
+  });
+
+  // بررسی داده‌های حساس
+  const sensitivePatterns = [
+    { field: 'password', severity: 'critical' as const },
+    { field: 'secret', severity: 'critical' as const },
+    { field: 'api_key', severity: 'critical' as const },
+    { field: 'private_key', severity: 'critical' as const },
+    { field: 'credit_card', severity: 'critical' as const },
+    { field: 'ssn', severity: 'low' as const },
+    { field: 'national_id', severity: 'low' as const },
+    { field: 'nationalid', severity: 'low' as const },
+    { field: 'email', severity: 'low' as const },
+    { field: 'phone', severity: 'low' as const },
+    { field: 'mobile', severity: 'low' as const },
+  ];
+
+  Object.keys(payload).forEach(key => {
+    const lowerKey = key.toLowerCase();
+    sensitivePatterns.forEach(({ field, severity }) => {
+      if (lowerKey.includes(field.toLowerCase())) {
+        issues.push({
+          claim: key,
+          issue: `Potentially sensitive data in claim: ${key}`,
+          severity,
+          recommendation: 'Remove sensitive data from JWT payload'
+        });
+      }
+    });
+  });
+
+  return issues;
+};
+
+/**
+ * تحلیل Privileges
+ */
+const analyzePrivileges = (payload: any): IPrivilegeAnalysis => {
+  const privilegeFields = ['scope', 'scopes', 'permissions', 'roles', 'role', 'grants', 'access', 'authorities'];
+  
+  let hasWildcard = false;
+  const wildcardClaims: string[] = [];
+  const overScopedClaims: string[] = [];
+  const suspiciousPatterns: string[] = [];
+  let privilegeLevel: 'minimal' | 'standard' | 'elevated' | 'admin' | 'superuser' = 'minimal';
+
+  privilegeFields.forEach(field => {
+    if (payload[field]) {
+      const value = payload[field];
+      const valueStr = JSON.stringify(value).toLowerCase();
+
+      // Wildcard detection
+      if (valueStr.includes('*')) {
+        hasWildcard = true;
+        wildcardClaims.push(field);
+      }
+
+      // Privilege level detection
+      if (valueStr.includes('superuser') || valueStr.includes('root')) {
+        privilegeLevel = 'superuser';
+      } else if (valueStr.includes('admin') && privilegeLevel !== 'superuser') {
+        privilegeLevel = 'admin';
+      } else if ((valueStr.includes('write') || valueStr.includes('delete')) && 
+                 privilegeLevel !== 'superuser' && privilegeLevel !== 'admin') {
+        privilegeLevel = 'elevated';
+      } else if (privilegeLevel === 'minimal') {
+        privilegeLevel = 'standard';
+      }
+
+      // Over-scoping
+      if (Array.isArray(value) && value.length > 10) {
+        overScopedClaims.push(field);
+      }
+
+      // Suspicious patterns
+      DANGEROUS_PRIVILEGE_PATTERNS.forEach(({ pattern, description }) => {
+        if (pattern.test(valueStr)) {
+          suspiciousPatterns.push(`${field}: ${description}`);
+        }
+      });
+    }
+  });
+
+  // Direct admin claims
+  if (payload.admin === true || payload.is_admin === true || payload.isAdmin === true) {
+    privilegeLevel = 'admin';
+    suspiciousPatterns.push('Direct admin flag in payload');
+  }
+
+  return {
+    hasWildcard,
+    wildcardClaims,
+    privilegeLevel,
+    overScopedClaims,
+    suspiciousPatterns
+  };
+};
+
+/**
+ * اعتبارسنجی Context
+ */
+const validateContext = (payload: any, domain: string): IContextValidation => {
+  const issues: string[] = [];
+  let issuerMatchesDomain: boolean | null = null;
+  let audienceIsValid: boolean | null = null;
+  let audienceHasWildcard = false;
+  let crossDomainUsage = false;
+
+  // Issuer validation
+  if (payload.iss) {
+    try {
+      const issuerDomain = new URL(payload.iss).hostname;
+      issuerMatchesDomain = issuerDomain === domain || 
+                           domain.endsWith('.' + issuerDomain) ||
+                           issuerDomain.endsWith('.' + domain);
+      
+      if (!issuerMatchesDomain) {
+        issues.push(`Issuer domain (${issuerDomain}) doesn't match request domain (${domain})`);
+        crossDomainUsage = true;
+      }
+    } catch {
+      // iss is not a URL
+      issuerMatchesDomain = payload.iss.includes(domain);
+    }
+  }
+
+  // Audience validation
+  if (payload.aud) {
+    const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+    
+    audiences.forEach((aud: any) => {
+      if (typeof aud === 'string') {
+        if (aud === '*' || aud.includes('*')) {
+          audienceHasWildcard = true;
+          issues.push('Audience contains wildcard');
+        }
+        
+        try {
+          const audDomain = new URL(aud).hostname;
+          if (audDomain !== domain) {
+            crossDomainUsage = true;
+          }
+        } catch {
+          // aud is not a URL
+        }
+      }
+    });
+
+    audienceIsValid = !audienceHasWildcard && audiences.length > 0;
+  }
+
+  return {
+    issuerMatchesDomain,
+    audienceIsValid,
+    audienceHasWildcard,
+    crossDomainUsage,
+    contextIssues: issues
+  };
+};
+
+/**
+ * تحلیل Claim Coverage
+ */
+const analyzeClaimCoverage = (payload: any): IClaimCoverage => {
+  const payloadKeys = Object.keys(payload);
+  
+  const standardClaimCount = payloadKeys.filter(k => STANDARD_CLAIMS.includes(k)).length;
+  const customClaimCount = payloadKeys.filter(k => !STANDARD_CLAIMS.includes(k)).length;
+  const totalClaimCount = payloadKeys.length;
+
+  // Missing recommended claims
+  const missingRecommended = RECOMMENDED_CLAIMS.filter(c => !payloadKeys.includes(c));
+
+  // Unusual claims (non-standard with suspicious names)
+  const unusualPatterns = ['_', '__', 'internal', 'debug', 'test', 'temp'];
+  const unusualClaims = payloadKeys.filter(k => 
+    !STANDARD_CLAIMS.includes(k) && 
+    unusualPatterns.some(p => k.toLowerCase().includes(p))
+  );
+
+  // Coverage score
+  const recommendedPresent = RECOMMENDED_CLAIMS.filter(c => payloadKeys.includes(c)).length;
+  const coverageScore = Math.round((recommendedPresent / RECOMMENDED_CLAIMS.length) * 100);
+
+  return {
+    standardClaimCount,
+    customClaimCount,
+    totalClaimCount,
+    coverageScore,
+    missingRecommended,
+    unusualClaims
+  };
+};
+
+/**
+ * تبدیل semantic issues به security issues
+ */
+export const semanticToSecurityIssues = (analysis: IClaimAnalysis): ISecurityIssue[] => {
+  const issues: ISecurityIssue[] = [];
+
+  // از semantic issues
+  analysis.semanticIssues.forEach(si => {
+    issues.push({
+      severity: si.severity,
+      code: `SEMANTIC_${si.claim.toUpperCase()}`,
+      message: si.issue,
+      description: si.recommendation,
+      confidence: 80,
+      weight: si.severity === 'critical' ? 25 : si.severity === 'high' ? 15 : si.severity === 'medium' ? 8 : 3
+    });
+  });
+
+  // از privilege analysis
+  if (analysis.privilegeAnalysis.hasWildcard) {
+    issues.push({
+      severity: 'high',
+      code: 'PRIVILEGE_WILDCARD',
+      message: `Wildcard privileges in: ${analysis.privilegeAnalysis.wildcardClaims.join(', ')}`,
+      description: 'Wildcard permissions grant excessive access',
+      confidence: 95,
+      weight: 18
+    });
+  }
+
+  if (analysis.privilegeAnalysis.privilegeLevel === 'superuser') {
+    issues.push({
+      severity: 'high',
+      code: 'PRIVILEGE_SUPERUSER',
+      message: 'Superuser/root level privileges detected',
+      description: 'Token has maximum privilege level',
+      confidence: 90,
+      weight: 20
+    });
+  }
+
+  analysis.privilegeAnalysis.suspiciousPatterns.forEach(pattern => {
+    issues.push({
+      severity: 'medium',
+      code: 'PRIVILEGE_SUSPICIOUS',
+      message: pattern,
+      description: 'Suspicious privilege pattern detected',
+      confidence: 70,
+      weight: 10
+    });
+  });
+
+  // از context validation
+  if (analysis.contextValidation.issuerMatchesDomain === false) {
+    issues.push({
+      severity: 'medium',
+      code: 'CONTEXT_ISSUER_MISMATCH',
+      message: 'Token issuer does not match request domain',
+      description: 'Token may be used across domains or misconfigured',
+      confidence: 75,
+      weight: 10
+    });
+  }
+
+  if (analysis.contextValidation.audienceHasWildcard) {
+    issues.push({
+      severity: 'high',
+      code: 'CONTEXT_AUDIENCE_WILDCARD',
+      message: 'Audience contains wildcard',
+      description: 'Token accepted by any audience',
+      confidence: 95,
+      weight: 15
+    });
+  }
+
+  // از claim coverage
+  if (analysis.claimCoverage.coverageScore < 40) {
+    issues.push({
+      severity: 'low',
+      code: 'COVERAGE_LOW',
+      message: `Low claim coverage (${analysis.claimCoverage.coverageScore}%)`,
+      description: `Missing: ${analysis.claimCoverage.missingRecommended.join(', ')}`,
+      confidence: 100,
+      weight: 5
+    });
+  }
+
+  if (analysis.claimCoverage.unusualClaims.length > 0) {
+    issues.push({
+      severity: 'info',
+      code: 'COVERAGE_UNUSUAL',
+      message: `Unusual claims: ${analysis.claimCoverage.unusualClaims.join(', ')}`,
+      description: 'Non-standard claims with suspicious naming',
+      confidence: 60,
+      weight: 2
+    });
+  }
+
+  return issues;
+};

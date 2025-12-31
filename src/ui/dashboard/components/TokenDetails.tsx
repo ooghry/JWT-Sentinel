@@ -1,0 +1,217 @@
+import React, { useState } from 'react';
+import { ITokenData } from '../../../shared/types';
+import { RiskScoreCard } from './RiskScoreCard';
+import { TimelineView } from './TimelineView';
+import { formatJSON, copyToClipboard } from '../../../shared/utils';
+import { TokenActivity } from './TokenActivity';
+
+
+interface Props {
+  token: ITokenData;
+  onClose: () => void;
+  onSendToRepeater: (token: ITokenData) => void;
+}
+
+export const TokenDetails: React.FC<Props> = ({ token, onClose, onSendToRepeater }) => {
+  const [activeTab, setActiveTab] = useState<'overview' | 'payload' | 'header' | 'semantics' | 'activity'>('overview');
+
+  return (
+    <div className="h-full flex flex-col bg-gray-900 animate-fadeIn">
+      {/* Header / Navigation */}
+      <div className="flex items-center justify-between p-4 border-b border-gray-700 bg-gray-800">
+        <div className="flex items-center gap-4">
+          <button onClick={onClose} className="text-gray-400 hover:text-white text-xl">
+            ← Back
+          </button>
+          <div>
+            <h2 className="text-lg font-bold text-white flex items-center gap-2">
+              Token Details
+              <span className={`px-2 py-0.5 rounded text-xs border ${
+                token.riskScore.grade === 'A' ? 'bg-green-900/50 border-green-500 text-green-300' : 
+                'bg-red-900/50 border-red-500 text-red-300'
+              }`}>
+                Grade {token.riskScore.grade}
+              </span>
+            </h2>
+            <div className="text-xs text-gray-500 font-mono">{token.id}</div>
+          </div>
+        </div>
+        <div className="flex gap-2">
+          <button 
+            onClick={() => onSendToRepeater(token)}
+            className="px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white text-sm rounded transition-colors"
+          >
+            ⚔️ Attack
+          </button>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex border-b border-gray-700 bg-gray-800/50">
+        {['overview', 'payload', 'header', 'semantics', 'activity'].map((tab) => (
+          <button
+            key={tab}
+            onClick={() => setActiveTab(tab as any)}
+            className={`px-6 py-3 text-sm font-medium capitalize transition-colors ${
+              activeTab === tab 
+                ? 'text-white border-b-2 border-red-500 bg-gray-800' 
+                : 'text-gray-400 hover:text-white hover:bg-gray-800'
+            }`}
+          >
+            {tab}
+          </button>
+        ))}
+      </div>
+
+      {/* Content */}
+      <div className="flex-1 overflow-auto p-6">
+        
+        {/* TAB: OVERVIEW */}
+        {activeTab === 'overview' && (
+          <div className="grid grid-cols-2 gap-6">
+            <div className="space-y-6">
+              <section>
+                <h3 className="text-sm font-bold text-gray-400 uppercase mb-3">Security Score</h3>
+                <RiskScoreCard score={token.riskScore} />
+              </section>
+
+              <section>
+                <h3 className="text-sm font-bold text-gray-400 uppercase mb-3">Detected Issues</h3>
+                <div className="space-y-2">
+                  {token.securityIssues.map((issue, idx) => (
+                    <div key={idx} className={`p-3 rounded border bg-opacity-10 ${
+                      issue.severity === 'critical' ? 'bg-red-900 border-red-700 text-red-300' :
+                      issue.severity === 'high' ? 'bg-orange-900 border-orange-700 text-orange-300' :
+                      issue.severity === 'medium' ? 'bg-yellow-900 border-yellow-700 text-yellow-300' :
+                      'bg-blue-900 border-blue-700 text-blue-300'
+                    }`}>
+                      <div className="flex justify-between">
+                        <span className="font-bold text-sm">{issue.message}</span>
+                        <span className="text-xs opacity-75">{issue.code}</span>
+                      </div>
+                      <p className="text-xs mt-1 opacity-80">{issue.description}</p>
+                    </div>
+                  ))}
+                  {token.securityIssues.length === 0 && (
+                    <div className="text-green-500 text-sm flex items-center gap-2">
+                      ✅ No security issues detected
+                    </div>
+                  )}
+                </div>
+              </section>
+            </div>
+
+            <div className="space-y-6">
+              <section>
+                <h3 className="text-sm font-bold text-gray-400 uppercase mb-3">Lifecycle & Timeline</h3>
+                <TimelineView timeline={token.timeline} />
+              </section>
+
+              <section>
+                <h3 className="text-sm font-bold text-gray-400 uppercase mb-3">Context Info</h3>
+                <div className="bg-gray-800 rounded p-4 text-sm space-y-2">
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">Domain</span>
+                    <span className="text-white">{token.domain}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">Source</span>
+                    <span className="text-white">{token.source}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">Algorithm</span>
+                    <span className="text-white font-mono">{token.header.alg}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-gray-500">Fingerprint</span>
+                    <span className="text-white font-mono text-xs">{token.fingerprint.substring(0, 16)}...</span>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+        )}
+
+        {/* TAB: PAYLOAD */}
+        {activeTab === 'payload' && (
+          <div className="h-full flex flex-col">
+             <div className="flex justify-end mb-2">
+                <button onClick={() => copyToClipboard(formatJSON(token.payload))} className="text-xs text-blue-400 hover:text-white">Copy JSON</button>
+             </div>
+             <pre className="bg-gray-800 p-4 rounded text-sm font-mono text-green-400 overflow-auto flex-1 border border-gray-700">
+               {formatJSON(token.payload)}
+             </pre>
+          </div>
+        )}
+
+        {/* TAB: HEADER */}
+        {activeTab === 'header' && (
+          <div className="h-full flex flex-col">
+            <pre className="bg-gray-800 p-4 rounded text-sm font-mono text-blue-400 overflow-auto flex-1 border border-gray-700">
+              {formatJSON(token.header)}
+            </pre>
+            <div className="mt-4">
+              <h3 className="text-sm font-bold text-gray-400 uppercase mb-2">Raw Token</h3>
+              <div className="bg-gray-800 p-3 rounded text-xs font-mono text-gray-500 break-all border border-gray-700">
+                {token.raw}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB: SEMANTICS */}
+        {activeTab === 'semantics' && (
+           <div className="space-y-4">
+              <div className="bg-gray-800 p-4 rounded border border-gray-700">
+                <h3 className="text-white font-bold mb-4">Semantic Analysis</h3>
+                
+                {/* Privilege Analysis */}
+                <div className="mb-4">
+                  <div className="text-xs text-gray-500 uppercase mb-1">Privilege Level</div>
+                  <div className="flex items-center gap-2">
+                     <span className={`px-2 py-1 rounded text-sm font-bold capitalize ${
+                        token.claimAnalysis.privilegeAnalysis.privilegeLevel === 'admin' || token.claimAnalysis.privilegeAnalysis.privilegeLevel === 'superuser'
+                        ? 'bg-red-900 text-red-300'
+                        : 'bg-green-900 text-green-300'
+                     }`}>
+                       {token.claimAnalysis.privilegeAnalysis.privilegeLevel}
+                     </span>
+                     {token.claimAnalysis.privilegeAnalysis.hasWildcard && (
+                       <span className="text-red-400 text-xs">⚠️ Wildcard Detected</span>
+                     )}
+                  </div>
+                </div>
+
+                {/* Claim Coverage */}
+                <div className="mb-4">
+                   <div className="text-xs text-gray-500 uppercase mb-1">Standard Claim Coverage</div>
+                   <div className="w-full bg-gray-700 h-2 rounded-full">
+                      <div 
+                        className={`h-full rounded-full ${token.claimAnalysis.claimCoverage.coverageScore > 80 ? 'bg-green-500' : 'bg-yellow-500'}`}
+                        style={{width: `${token.claimAnalysis.claimCoverage.coverageScore}%`}}
+                      ></div>
+                   </div>
+                   <div className="text-xs text-right mt-1 text-gray-400">{token.claimAnalysis.claimCoverage.coverageScore}%</div>
+                </div>
+
+                {/* Missing Recommended */}
+                {token.claimAnalysis.claimCoverage.missingRecommended.length > 0 && (
+                  <div className="p-3 bg-yellow-900/20 border border-yellow-900/50 rounded">
+                    <span className="text-yellow-400 text-sm">Missing Recommended Claims:</span>
+                    <div className="flex gap-2 mt-1">
+                      {token.claimAnalysis.claimCoverage.missingRecommended.map(c => (
+                        <span key={c} className="text-xs bg-black/30 px-2 py-1 rounded text-gray-300 font-mono">{c}</span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+           </div>
+        )}
+		{activeTab === 'activity' && (
+		  <TokenActivity timeline={token.timeline} />
+		)}
+      </div>
+    </div>
+  );
+};

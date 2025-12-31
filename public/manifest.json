@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "JWT Sentinel v3 - Security Analyst",
+  "version": "3.0.0",
+  "description": "Advanced JWT security monitoring, correlation, and semantic analysis tool.",
+  "permissions": [
+    "webRequest", 
+    "storage", 
+    "cookies", 
+    "tabs",
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content-loader.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "src/ui/popup/index.html",
+    "default_title": "JWT Sentinel v3"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": ["content.js", "assets/*"],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}
