@@ -2,11 +2,15 @@
 
 export interface IJWTHeader {
   alg: string;
+  enc?: string; // JWE encryption algorithm (e.g. A128CBC-HS256)
   typ?: string;
   kid?: string;
   jku?: string;
   x5u?: string;
   jwk?: any;
+  cty?: string; // Content Type (e.g. "JWT" for Nested JWT)
+  zip?: string; // Compression algorithm
+  crit?: string[]; // Critical headers
   [key: string]: any;
 }
 
@@ -30,11 +34,12 @@ export interface ITokenContext {
 
 export interface ITokenData {
   id: string;
+  tokenType: 'JWS' | 'JWE'; // نوع توکن (امضا شده یا رمزنگاری شده)
   raw: string;
   fingerprint: string; // hash of header+payload
   header: IJWTHeader;
   payload: any;
-  signature: string;
+  signature: string; // In JWE this is Authentication Tag
   domain: string;
   url: string;
   method: string;
@@ -162,8 +167,8 @@ export interface IClaimAnalysis {
   privilegeAnalysis: IPrivilegeAnalysis;
   contextValidation: IContextValidation;
   claimCoverage: IClaimCoverage;
-  oidcCompliance: IOIDCAnalysis;      // NEW
-  tokenBinding: ITokenBindingAnalysis; // NEW
+  oidcCompliance: IOIDCAnalysis;
+  tokenBinding: ITokenBindingAnalysis;
 }
 
 export interface IStandardClaimStatus {
@@ -186,7 +191,7 @@ export interface ISemanticIssue {
 export interface IPrivilegeAnalysis {
   hasWildcard: boolean;
   wildcardClaims: string[];
-  privilegeLevel: 'minimal' | 'standard' | 'elevated' | 'admin' | 'superuser';
+  privilegeLevel: 'minimal' | 'standard' | 'elevated' | 'admin' | 'superuser' | 'unknown'; // "unknown" added for JWE
   overScopedClaims: string[];
   suspiciousPatterns: string[];
 }
@@ -208,7 +213,7 @@ export interface IClaimCoverage {
   unusualClaims: string[];
 }
 
-// NEW: OIDC Analysis
+// OIDC Analysis
 export interface IOIDCAnalysis {
   isOIDC: boolean;
   missingRequiredClaims: string[];
@@ -216,7 +221,7 @@ export interface IOIDCAnalysis {
   issues: string[];
 }
 
-// NEW: Token Binding Analysis
+// Token Binding Analysis
 export interface ITokenBindingAnalysis {
   isBound: boolean;
   mechanism: 'none' | 'dpop' | 'mtls' | 'cnf' | 'unknown';

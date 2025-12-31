@@ -34,12 +34,67 @@ const DANGEROUS_PRIVILEGE_PATTERNS = [
 
 /**
  * تحلیل کامل Claims
+ * این تابع اصلی است که همه تحلیل‌ها را مدیریت می‌کند.
+ * اگر توکن JWE باشد، مقادیر پیش‌فرض بی‌خطر برمی‌گرداند.
  */
 export const analyzeClaimSemantics = (
   payload: any,
   header: any,
   domain: string
 ): IClaimAnalysis => {
+  // Check if encrypted (JWE)
+  const isJWE = payload && payload._encrypted === true;
+
+  if (isJWE) {
+    // Return empty/safe analysis for JWE because we cannot see the payload
+    return {
+      standardClaims: {
+        iss: { present: false, valid: true, issues: [] },
+        sub: { present: false, valid: true, issues: [] },
+        aud: { present: false, valid: true, issues: [] },
+        exp: { present: false, valid: true, issues: [] },
+        nbf: { present: false, valid: true, issues: [] },
+        iat: { present: false, valid: true, issues: [] },
+        jti: { present: false, valid: true, issues: [] },
+      },
+      semanticIssues: [],
+      privilegeAnalysis: {
+        hasWildcard: false,
+        wildcardClaims: [],
+        privilegeLevel: 'unknown', // New status for JWE
+        overScopedClaims: [],
+        suspiciousPatterns: []
+      },
+      contextValidation: {
+        issuerMatchesDomain: null,
+        audienceIsValid: null,
+        audienceHasWildcard: false,
+        crossDomainUsage: false,
+        contextIssues: []
+      },
+      claimCoverage: {
+        standardClaimCount: 0,
+        customClaimCount: 0,
+        totalClaimCount: 0,
+        coverageScore: 100, // Unknown, assume OK to avoid noise
+        missingRecommended: [],
+        unusualClaims: []
+      },
+      oidcCompliance: {
+        isOIDC: false,
+        missingRequiredClaims: [],
+        complianceScore: 0,
+        issues: ['Payload is encrypted (JWE) - Cannot verify OIDC compliance']
+      },
+      tokenBinding: {
+        isBound: false,
+        mechanism: 'unknown',
+        issues: ['Cannot analyze binding of encrypted token']
+      }
+    };
+  }
+
+  // Standard Logic for JWS (Visible Payload)
   const standardClaims = analyzeStandardClaims(payload);
   const semanticIssues = detectSemanticIssues(payload, header);
   const privilegeAnalysis = analyzePrivileges(payload);
@@ -288,7 +343,7 @@ const analyzePrivileges = (payload: any): IPrivilegeAnalysis => {
   const wildcardClaims: string[] = [];
   const overScopedClaims: string[] = [];
   const suspiciousPatterns: string[] = [];
-  let privilegeLevel: 'minimal' | 'standard' | 'elevated' | 'admin' | 'superuser' = 'minimal';
+  let privilegeLevel: 'minimal' | 'standard' | 'elevated' | 'admin' | 'superuser' | 'unknown' = 'minimal';
 
   privilegeFields.forEach(field => {
     if (payload[field]) {
@@ -514,6 +569,11 @@ const analyzeTokenBinding = (payload: any): ITokenBindingAnalysis => {
 export const semanticToSecurityIssues = (analysis: IClaimAnalysis): ISecurityIssue[] => {
   const issues: ISecurityIssue[] = [];
 
+  // Skip deep semantic analysis if privilege level is unknown (e.g., JWE)
+  if (analysis.privilegeAnalysis.privilegeLevel === 'unknown') {
+    return issues;
+  }
+
   // از semantic issues
   analysis.semanticIssues.forEach(si => {
     issues.push({
@@ -606,7 +666,7 @@ export const semanticToSecurityIssues = (analysis: IClaimAnalysis): ISecurityIss
     });
   }
 
-  // (NEW) OIDC Issues
+  // OIDC Issues
   if (!analysis.oidcCompliance.isOIDC) {
      issues.push({
        severity: 'low',
@@ -618,7 +678,7 @@ export const semanticToSecurityIssues = (analysis: IClaimAnalysis): ISecurityIss
      });
   }
 
-  // (NEW) Token Binding Issues
+  // Token Binding Issues
   if (!analysis.tokenBinding.isBound) {
     issues.push({
       severity: 'medium',

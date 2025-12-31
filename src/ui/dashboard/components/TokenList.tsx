@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { ITokenData } from '../../../shared/types';
 import { formatDate } from '../../../shared/utils';
-import { ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
+import { ArrowUpDown, ArrowUp, ArrowDown, Lock } from 'lucide-react';
 
 interface Props {
   tokens: ITokenData[];
@@ -9,18 +9,18 @@ interface Props {
   onDelete: (id: string) => void;
 }
 
-// 1. تعریف تایپ‌های مربوط به سورت
+// تعریف کلیدهای مرتب‌سازی
 type SortKey = 'grade' | 'domain' | 'source' | 'issues' | 'time';
 type SortDirection = 'asc' | 'desc';
 
 export const TokenList: React.FC<Props> = ({ tokens, onSelect, onDelete }) => {
-  // 2. State برای نگهداری وضعیت سورت
+  // وضعیت مرتب‌سازی
   const [sortConfig, setSortConfig] = useState<{ key: SortKey; direction: SortDirection }>({
-    key: 'time', // پیش‌فرض بر اساس زمان
-    direction: 'desc' // جدیدترین اول
+    key: 'time', // پیش‌فرض: جدیدترین‌ها اول
+    direction: 'desc'
   });
 
-  // 3. تابع هندل کردن کلیک روی هدرها
+  // هندلر تغییر نحوه مرتب‌سازی
   const handleSort = (key: SortKey) => {
     setSortConfig((current) => ({
       key,
@@ -28,7 +28,7 @@ export const TokenList: React.FC<Props> = ({ tokens, onSelect, onDelete }) => {
     }));
   };
 
-  // 4. لاجیک اصلی سورت (Memoized برای پرفورمنس)
+  // محاسبات مرتب‌سازی (Memoized)
   const sortedTokens = useMemo(() => {
     const sorted = [...tokens];
 
@@ -37,7 +37,7 @@ export const TokenList: React.FC<Props> = ({ tokens, onSelect, onDelete }) => {
 
       switch (sortConfig.key) {
         case 'grade':
-          // مقایسه الفبایی گریدها (A بهتر از F)
+          // مقایسه الفبایی گریدها
           comparison = a.riskScore.grade.localeCompare(b.riskScore.grade);
           break;
         
@@ -54,21 +54,20 @@ export const TokenList: React.FC<Props> = ({ tokens, onSelect, onDelete }) => {
           break;
           
         case 'issues':
-          // محاسبه امتیاز وزنی برای مشکلات
+          // محاسبه وزن برای مشکلات (Critical وزن بیشتری دارد)
           const scoreA = (a.riskScore.criticalCount * 1000) + (a.riskScore.highCount * 100) + (a.riskScore.mediumCount * 10);
           const scoreB = (b.riskScore.criticalCount * 1000) + (b.riskScore.highCount * 100) + (b.riskScore.mediumCount * 10);
           comparison = scoreA - scoreB;
           break;
       }
 
-      // اعمال جهت سورت
       return sortConfig.direction === 'asc' ? comparison : -comparison;
     });
 
     return sorted;
   }, [tokens, sortConfig]);
 
-  // کامپوننت کوچک برای نمایش آیکون سورت
+  // کامپوننت کمکی برای آیکون‌های سورت
   const SortIcon = ({ columnKey }: { columnKey: SortKey }) => {
     if (sortConfig.key !== columnKey) return <ArrowUpDown className="w-3 h-3 opacity-30 ml-1" />;
     return sortConfig.direction === 'asc' 
@@ -76,7 +75,7 @@ export const TokenList: React.FC<Props> = ({ tokens, onSelect, onDelete }) => {
       : <ArrowDown className="w-3 h-3 text-blue-400 ml-1" />;
   };
 
-  // Helper برای کلاس هدرهای قابل کلیک
+  // استایل مشترک هدرها
   const headerClass = "col-span-2 flex items-center cursor-pointer hover:text-white select-none transition-colors";
 
   if (tokens.length === 0) {
@@ -132,7 +131,7 @@ export const TokenList: React.FC<Props> = ({ tokens, onSelect, onDelete }) => {
           onClick={() => onSelect(token.id)}
           className="grid grid-cols-12 items-center bg-gray-800 p-3 rounded border border-gray-700 hover:border-blue-500 cursor-pointer transition-all hover:bg-gray-750"
         >
-          {/* Grade */}
+          {/* Grade & Risk Indicator */}
           <div className="col-span-1">
             <div className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm ${
                token.riskScore.grade === 'A' ? 'bg-green-900 text-green-400' :
@@ -143,34 +142,45 @@ export const TokenList: React.FC<Props> = ({ tokens, onSelect, onDelete }) => {
             </div>
           </div>
 
-          {/* Domain */}
+          {/* Domain & JWE Badge */}
           <div className="col-span-3 min-w-0 pr-2">
-            <div className="text-white font-medium truncate">{token.domain}</div>
-            <div className="text-xs text-gray-500 truncate">{token.url}</div>
+            <div className="flex items-center gap-2">
+               <div className="text-white font-medium truncate">{token.domain}</div>
+               
+               {/* JWE Indicator */}
+               {token.tokenType === 'JWE' && (
+                 <span className="flex items-center gap-1 bg-purple-900/50 text-purple-300 text-[10px] px-1.5 py-0.5 rounded border border-purple-700 whitespace-nowrap">
+                   <Lock className="w-3 h-3" /> JWE
+                 </span>
+               )}
+            </div>
+            <div className="text-xs text-gray-500 truncate" title={token.url}>
+              {token.url}
+            </div>
           </div>
 
           {/* Source */}
           <div className="col-span-2">
-             <span className="px-2 py-1 bg-gray-700 rounded text-xs text-gray-300">
+             <span className="px-2 py-1 bg-gray-700 rounded text-xs text-gray-300 border border-gray-600">
                {token.source}
              </span>
           </div>
 
-          {/* Issues */}
-          <div className="col-span-2 flex gap-1">
+          {/* Issues Summary */}
+          <div className="col-span-2 flex gap-1 flex-wrap">
             {token.riskScore.criticalCount > 0 && (
-              <span className="text-red-400 text-xs font-bold">● {token.riskScore.criticalCount} Crit</span>
+              <span className="text-red-400 text-xs font-bold bg-red-900/20 px-1 rounded">● {token.riskScore.criticalCount} Crit</span>
             )}
             {token.riskScore.highCount > 0 && (
-              <span className="text-orange-400 text-xs font-bold">● {token.riskScore.highCount} High</span>
+              <span className="text-orange-400 text-xs font-bold bg-orange-900/20 px-1 rounded">● {token.riskScore.highCount} High</span>
             )}
             {token.riskScore.criticalCount === 0 && token.riskScore.highCount === 0 && (
-              <span className="text-green-500 text-xs">Safe</span>
+              <span className="text-green-500 text-xs bg-green-900/20 px-2 py-0.5 rounded">Safe</span>
             )}
           </div>
 
           {/* Time */}
-          <div className="col-span-2 text-xs text-gray-400">
+          <div className="col-span-2 text-xs text-gray-400 font-mono">
             {formatDate(token.timeline.lastSeen)}
           </div>
 
@@ -178,12 +188,12 @@ export const TokenList: React.FC<Props> = ({ tokens, onSelect, onDelete }) => {
           <div className="col-span-2 flex justify-end gap-2">
              <button 
                onClick={(e) => { e.stopPropagation(); onDelete(token.id); }}
-               className="p-1 hover:text-red-500 text-gray-500 transition-colors"
+               className="p-1.5 hover:bg-red-900/50 hover:text-red-400 text-gray-500 rounded transition-colors"
                title="Delete Token"
              >
                🗑️
              </button>
-             <span className="text-gray-500 flex items-center justify-center w-6">›</span>
+             <span className="text-gray-500 flex items-center justify-center w-6 text-lg">›</span>
           </div>
         </div>
       ))}

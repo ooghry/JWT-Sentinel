@@ -4,6 +4,7 @@ import { RiskScoreCard } from './RiskScoreCard';
 import { TimelineView } from './TimelineView';
 import { formatJSON, copyToClipboard } from '../../../shared/utils';
 import { TokenActivity } from './TokenActivity';
+import { Lock } from 'lucide-react';
 
 interface Props {
   token: ITokenData;
@@ -15,15 +16,18 @@ export const TokenDetails: React.FC<Props> = ({ token, onClose, onSendToRepeater
   const [activeTab, setActiveTab] = useState<'overview' | 'payload' | 'header' | 'semantics' | 'activity'>('overview');
   const [showCopyFeedback, setShowCopyFeedback] = useState(false);
 
-  // تابع تولید متن برای هوش مصنوعی
+  const isJWE = token.tokenType === 'JWE';
+
+  // تابع تولید متن برای هوش مصنوعی (Updated for JWE)
   const handleCopyIssues = async () => {
     if (token.securityIssues.length === 0) return;
 
     const promptText = [
-      `I am analyzing a JWT (JSON Web Token) with the following characteristics:`,
+      `I am analyzing a ${token.tokenType} (JSON Web ${isJWE ? 'Encryption' : 'Signature'}) Token with the following characteristics:`,
       `- Algorithm: ${token.header.alg}`,
+      isJWE ? `- Encryption: ${token.header.enc}` : '',
       `- Source: ${token.source}`,
-      `- Privilege Level: ${token.claimAnalysis.privilegeAnalysis.privilegeLevel}`,
+      !isJWE ? `- Privilege Level: ${token.claimAnalysis.privilegeAnalysis.privilegeLevel}` : '',
       `\nIt has the following security issues. Please explain the risks and provide remediation steps for each:`,
       `\n${token.securityIssues.map((issue, index) => (
         `${index + 1}. [${issue.severity.toUpperCase()}] ${issue.message}\n   Code: ${issue.code}\n   Description: ${issue.description}`
@@ -45,7 +49,8 @@ export const TokenDetails: React.FC<Props> = ({ token, onClose, onSendToRepeater
           </button>
           <div>
             <h2 className="text-lg font-bold text-white flex items-center gap-2">
-              Token Details
+              {isJWE ? 'Encrypted Token (JWE)' : 'Token Details'}
+              {isJWE && <Lock className="w-4 h-4 text-purple-400" />}
               <span className={`px-2 py-0.5 rounded text-xs border ${
                 token.riskScore.grade === 'A' ? 'bg-green-900/50 border-green-500 text-green-300' : 
                 'bg-red-900/50 border-red-500 text-red-300'
@@ -123,6 +128,7 @@ export const TokenDetails: React.FC<Props> = ({ token, onClose, onSendToRepeater
                       issue.severity === 'critical' ? 'bg-red-900 border-red-700 text-red-300' :
                       issue.severity === 'high' ? 'bg-orange-900 border-orange-700 text-orange-300' :
                       issue.severity === 'medium' ? 'bg-yellow-900 border-yellow-700 text-yellow-300' :
+                      issue.severity === 'info' ? 'bg-purple-900 border-purple-700 text-purple-300' :
                       'bg-blue-900 border-blue-700 text-blue-300'
                     }`}>
                       <div className="flex justify-between">
@@ -151,6 +157,10 @@ export const TokenDetails: React.FC<Props> = ({ token, onClose, onSendToRepeater
                 <h3 className="text-sm font-bold text-gray-400 uppercase mb-3">Context Info</h3>
                 <div className="bg-gray-800 rounded p-4 text-sm space-y-2">
                   <div className="flex justify-between">
+                    <span className="text-gray-500">Type</span>
+                    <span className="text-white font-bold">{token.tokenType}</span>
+                  </div>
+                  <div className="flex justify-between">
                     <span className="text-gray-500">Domain</span>
                     <span className="text-white">{token.domain}</span>
                   </div>
@@ -162,6 +172,12 @@ export const TokenDetails: React.FC<Props> = ({ token, onClose, onSendToRepeater
                     <span className="text-gray-500">Algorithm</span>
                     <span className="text-white font-mono">{token.header.alg}</span>
                   </div>
+                  {isJWE && (
+                    <div className="flex justify-between">
+                      <span className="text-gray-500">Encryption</span>
+                      <span className="text-white font-mono">{token.header.enc}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between">
                     <span className="text-gray-500">Fingerprint</span>
                     <span className="text-white font-mono text-xs">{token.fingerprint.substring(0, 16)}...</span>
@@ -175,12 +191,26 @@ export const TokenDetails: React.FC<Props> = ({ token, onClose, onSendToRepeater
         {/* TAB: PAYLOAD */}
         {activeTab === 'payload' && (
           <div className="h-full flex flex-col">
-             <div className="flex justify-end mb-2">
-                <button onClick={() => copyToClipboard(formatJSON(token.payload))} className="text-xs text-blue-400 hover:text-white">Copy JSON</button>
-             </div>
-             <pre className="bg-gray-800 p-4 rounded text-sm font-mono text-green-400 overflow-auto flex-1 border border-gray-700">
-               {formatJSON(token.payload)}
-             </pre>
+             {isJWE ? (
+               <div className="flex-1 flex flex-col items-center justify-center bg-gray-800/50 rounded border border-gray-700 border-dashed animate-fadeIn">
+                  <Lock className="w-16 h-16 text-gray-600 mb-4" />
+                  <h3 className="text-xl font-bold text-gray-300">Payload Encrypted</h3>
+                  <p className="text-gray-500 mt-2 text-center max-w-md px-4">
+                    This is a JWE token. The payload is encrypted with 
+                    <span className="text-blue-400 font-mono mx-1">{token.header.enc}</span> 
+                    algorithm and cannot be viewed or analyzed without the private key.
+                  </p>
+               </div>
+             ) : (
+               <>
+                 <div className="flex justify-end mb-2">
+                    <button onClick={() => copyToClipboard(formatJSON(token.payload))} className="text-xs text-blue-400 hover:text-white">Copy JSON</button>
+                 </div>
+                 <pre className="bg-gray-800 p-4 rounded text-sm font-mono text-green-400 overflow-auto flex-1 border border-gray-700">
+                   {formatJSON(token.payload)}
+                 </pre>
+               </>
+             )}
           </div>
         )}
 
@@ -200,7 +230,15 @@ export const TokenDetails: React.FC<Props> = ({ token, onClose, onSendToRepeater
         )}
 
         {/* TAB: SEMANTICS */}
-        {activeTab === 'semantics' && (
+        {activeTab === 'semantics' && isJWE && (
+          <div className="flex flex-col items-center justify-center h-64 text-gray-500">
+             <span className="text-4xl mb-4">🙈</span>
+             <h3 className="text-lg font-medium text-gray-400">Analysis Not Available</h3>
+             <p className="text-sm mt-2">Semantic analysis requires access to the payload.</p>
+          </div>
+        )}
+
+        {activeTab === 'semantics' && !isJWE && (
            <div className="space-y-4">
               
               {/* 1. Privilege Analysis */}
@@ -226,7 +264,7 @@ export const TokenDetails: React.FC<Props> = ({ token, onClose, onSendToRepeater
                 </div>
               </div>
 
-              {/* 2. Token Binding (NEW) */}
+              {/* 2. Token Binding */}
               <div className="bg-gray-800 p-4 rounded border border-gray-700">
                 <h3 className="text-white font-bold mb-4 flex items-center gap-2">
                   <span>🔗</span> Token Binding
@@ -256,7 +294,7 @@ export const TokenDetails: React.FC<Props> = ({ token, onClose, onSendToRepeater
                 </div>
               </div>
 
-              {/* 3. OIDC Compliance (NEW) */}
+              {/* 3. OIDC Compliance */}
               <div className="bg-gray-800 p-4 rounded border border-gray-700">
                 <h3 className="text-white font-bold mb-4 flex items-center gap-2">
                    <span>🆔</span> OIDC Compliance
@@ -323,6 +361,7 @@ export const TokenDetails: React.FC<Props> = ({ token, onClose, onSendToRepeater
            </div>
         )}
 
+        {/* TAB: ACTIVITY */}
         {activeTab === 'activity' && (
           <TokenActivity timeline={token.timeline} />
         )}

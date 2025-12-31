@@ -33,19 +33,19 @@ const processToken = (
   source: TokenSource, 
   url: string, 
   method: string,
-  context?: ITokenContext // اضافه شده برای دریافت اطلاعات کوکی و ...
+  context?: ITokenContext
 ) => {
   const decoded = decodeJWT(raw);
+  // اگر دیکود نشد یا هدر/امضا نداشت خارج شو
   if (!decoded) return;
 
-  const { header, payload, signature } = decoded;
+  const { header, payload, signature, tokenType } = decoded;
   const domain = extractDomain(url);
 
-  // 1. تحلیل معنایی و Context (شامل OIDC و Binding)
+  // 1. تحلیل معنایی
   const claimAnalysis = analyzeClaimSemantics(payload, header, domain);
 
-  // 2. تحلیل ریسک (Static + Semantic + Context)
-  // ارسال context به analyzeRisks برای بررسی فلگ‌های کوکی
+  // 2. تحلیل ریسک (تایپ‌اسکریپت اکنون می‌داند header تعریف شده است)
   const staticRisks = analyzeRisks(header, payload, source, context);
   const semanticRisks = semanticToSecurityIssues(claimAnalysis);
   const allIssues = [...staticRisks, ...semanticRisks];
@@ -56,6 +56,7 @@ const processToken = (
   // 4. ساخت آبجکت توکن
   const tokenData: ITokenData = {
     id: generateId(),
+    tokenType, // فیلد جدید اضافه شده
     raw,
     fingerprint: generateFingerprint(header, payload),
     header,
@@ -91,16 +92,13 @@ const processToken = (
   // 5. ارسال به Correlation Engine
   const { isNew } = correlationEngine.addToken(tokenData);
 
-  // اگر توکن تکراری بود، فقط timeline را آپدیت می‌کنیم و ذخیره می‌کنیم
   if (!isNew) {
     saveState();
     return;
   }
 
-  // ذخیره نهایی
   saveState();
   
-  // نوتیفیکیشن برای موارد خطرناک
   if (tokenData.riskScore.grade === 'F' || tokenData.riskScore.grade === 'D') {
     chrome.action.setBadgeText({ text: '!' });
     chrome.action.setBadgeBackgroundColor({ color: '#EF4444' });
@@ -109,7 +107,6 @@ const processToken = (
 
 // ========== Listeners ==========
 
-// 1. Headers
 chrome.webRequest.onBeforeSendHeaders.addListener(
   (details) => {
     const authHeader = details.requestHeaders?.find(h => h.name.toLowerCase() === 'authorization');
@@ -126,18 +123,14 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
   ["requestHeaders"]
 );
 
-// 2. URL & Body (تکمیل شده)
 chrome.webRequest.onBeforeRequest.addListener(
   (details) => {
-    // A. URL Params
     const urlObj = new URL(details.url);
     urlObj.searchParams.forEach(val => {
       extractJWTs(val).forEach(t => processToken(t, 'URL Parameter', details.url, details.method));
     });
 
-    // B. Request Body Scan (IMPLEMENTED)
     if (details.requestBody) {
-      // 1. Form Data
       if (details.requestBody.formData) {
         Object.values(details.requestBody.formData).forEach(values => {
            values.forEach(val => {
@@ -146,7 +139,6 @@ chrome.webRequest.onBeforeRequest.addListener(
         });
       }
 
-      // 2. Raw Bytes (JSON, XML, etc.)
       if (details.requestBody.raw) {
         details.requestBody.raw.forEach(element => {
           if (element.bytes) {
@@ -156,7 +148,7 @@ chrome.webRequest.onBeforeRequest.addListener(
               const jwts = extractJWTs(text);
               jwts.forEach(t => processToken(t, 'Request Body', details.url, details.method));
             } catch (e) {
-              // Ignore decoding errors
+              // Ignore
             }
           }
         });
@@ -167,11 +159,9 @@ chrome.webRequest.onBeforeRequest.addListener(
   ["requestBody"]
 );
 
-// 3. Cookies (تکمیل شده با فلگ‌های امنیتی)
 chrome.cookies.onChanged.addListener((change) => {
   if (!change.removed) {
     extractJWTs(change.cookie.value).forEach(t => {
-      // استخراج متادیتای کوکی
       const context: ITokenContext = {
         cookie: {
           httpOnly: change.cookie.httpOnly,
@@ -185,7 +175,6 @@ chrome.cookies.onChanged.addListener((change) => {
   }
 });
 
-// 4. Messages
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.action === 'GET_DATA') {
     const data = correlationEngine.export();
@@ -199,7 +188,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     sendResponse({ success: true });
   }
   
-  // Handling content script findings (WebSocket, Storage, DOM)
   if (msg.action === 'TOKENS_FOUND') {
     msg.tokens.forEach((t: any) => {
       processToken(t.token, t.source, t.url || sender.tab?.url || '', 'UNKNOWN');
