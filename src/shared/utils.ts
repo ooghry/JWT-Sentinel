@@ -59,10 +59,41 @@ export const formatDate = (timestamp: number): string => {
   return new Date(timestamp).toLocaleString('en-US', {
     month: 'short',
     day: 'numeric',
+	year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit'
   });
+};
+
+/**
+ * تبدیل رشته متنی تاریخ (کپی شده) به timestamp
+ * این تابع تلاش می‌کند فرمت‌های مختلف از جمله فرمت پیش‌فرض formatDate را بفهمد
+ */
+export const parseSmartDate = (input: string): number | null => {
+  if (!input || input.trim() === '') return null;
+
+  const cleanInput = input.trim();
+  
+  // تلاش اول: استاندارد جاوااسکریپت
+  let date = new Date(cleanInput);
+  
+  // اگر نامعتبر بود و سال نداشت، سال جاری را اضافه کن (برای حالت‌های کپی شده قدیمی)
+  if (isNaN(date.getTime())) {
+    const currentYear = new Date().getFullYear();
+    // چک کردن الگوی "Dec 31, 11:29:03 PM"
+    if (/^[A-Za-z]{3}\s\d{1,2},/.test(cleanInput) && !cleanInput.includes(String(currentYear))) {
+       // اضافه کردن سال بعد از ماه/روز
+       // فرض بر این است که فرمت Dec 31, ... است
+       const parts = cleanInput.split(',');
+       if (parts.length > 1) {
+         const newStr = `${parts[0]}, ${currentYear},${parts.slice(1).join(',')}`;
+         date = new Date(newStr);
+       }
+    }
+  }
+
+  return isNaN(date.getTime()) ? null : date.getTime();
 };
 
 /**
