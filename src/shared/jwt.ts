@@ -1,5 +1,5 @@
 import { Base64 } from 'js-base64';
-import { IJWTHeader, ISecurityIssue } from './types';
+import { IJWTHeader, ISecurityIssue, ITokenContext } from './types';
 
 
 /**
@@ -56,9 +56,14 @@ export const decodeJWT = (token: string): { header: IJWTHeader; payload: any; si
 };
 
 /**
- * تحلیل کامل ریسک‌های امنیتی (بهبودیافته)
+ * تحلیل کامل ریسک‌های امنیتی (بهبودیافته با Context)
  */
-export const analyzeRisks = (header: IJWTHeader, payload: any, source: string): ISecurityIssue[] => {
+export const analyzeRisks = (
+  header: IJWTHeader, 
+  payload: any, 
+  source: string,
+  context?: ITokenContext // پارامتر جدید
+): ISecurityIssue[] => {
   const issues: ISecurityIssue[] = [];
   const now = Date.now() / 1000;
 
@@ -156,7 +161,7 @@ export const analyzeRisks = (header: IJWTHeader, payload: any, source: string): 
     }
   }
 
-  // ========== Expiration Issues (بهبودیافته) ==========
+  // ========== Expiration Issues ==========
   
   if (!payload?.exp) {
     issues.push({
@@ -203,7 +208,7 @@ export const analyzeRisks = (header: IJWTHeader, payload: any, source: string): 
         });
       }
     } else {
-      // exp بدون iat - تحلیل distance
+      // exp بدون iat
       const distanceFromNow = payload.exp - now;
       if (distanceFromNow > 86400 * 365) {
         issues.push({
@@ -293,7 +298,7 @@ export const analyzeRisks = (header: IJWTHeader, payload: any, source: string): 
     });
   }
 
-  // ========== Storage Issues ==========
+  // ========== Storage & Cookie Issues (UPDATED) ==========
   
   if (source === 'LocalStorage') {
     issues.push({
@@ -326,6 +331,42 @@ export const analyzeRisks = (header: IJWTHeader, payload: any, source: string): 
       confidence: 100,
       weight: 18
     });
+  }
+
+  // --- Cookie Flag Checks (NEW) ---
+  if (source === 'Cookie' && context?.cookie) {
+    if (!context.cookie.httpOnly) {
+      issues.push({
+        severity: 'high',
+        code: 'COOKIE_NO_HTTPONLY',
+        message: 'Cookie missing HttpOnly flag',
+        description: 'Token stored in cookie accessible via JavaScript (XSS vulnerable).',
+        confidence: 100,
+        weight: 15
+      });
+    }
+
+    if (!context.cookie.secure) {
+      issues.push({
+        severity: 'medium',
+        code: 'COOKIE_NO_SECURE',
+        message: 'Cookie missing Secure flag',
+        description: 'Token cookie can be transmitted over unencrypted HTTP.',
+        confidence: 100,
+        weight: 10
+      });
+    }
+
+    if (!context.cookie.sameSite || context.cookie.sameSite === 'no_restriction' || context.cookie.sameSite === 'unspecified') {
+       issues.push({
+        severity: 'low',
+        code: 'COOKIE_WEAK_SAMESITE',
+        message: `Cookie SameSite is ${context.cookie.sameSite || 'unspecified'}`,
+        description: 'Weak SameSite policy may increase CSRF risk.',
+        confidence: 80,
+        weight: 5
+      });
+    }
   }
 
   // ========== Sensitive Data ==========

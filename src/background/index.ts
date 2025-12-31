@@ -3,7 +3,7 @@ import { analyzeClaimSemantics, semanticToSecurityIssues } from '../shared/seman
 import { calculateRiskScore } from '../shared/scoring';
 import { correlationEngine } from '../shared/correlation';
 import { generateFingerprint, generateId, extractDomain } from '../shared/utils';
-import { ITokenData, TokenSource } from '../shared/types';
+import { ITokenData, TokenSource, ITokenContext } from '../shared/types';
 
 // بارگذاری وضعیت قبلی در شروع کار
 chrome.storage.local.get(['jwt_state'], (result) => {
@@ -28,18 +28,25 @@ const saveState = () => {
 };
 
 // پردازشگر مرکزی توکن
-const processToken = (raw: string, source: TokenSource, url: string, method: string) => {
+const processToken = (
+  raw: string, 
+  source: TokenSource, 
+  url: string, 
+  method: string,
+  context?: ITokenContext // اضافه شده برای دریافت اطلاعات کوکی و ...
+) => {
   const decoded = decodeJWT(raw);
   if (!decoded) return;
 
   const { header, payload, signature } = decoded;
   const domain = extractDomain(url);
 
-  // 1. تحلیل معنایی و Context
+  // 1. تحلیل معنایی و Context (شامل OIDC و Binding)
   const claimAnalysis = analyzeClaimSemantics(payload, header, domain);
 
-  // 2. تحلیل ریسک (Static + Semantic)
-  const staticRisks = analyzeRisks(header, payload, source);
+  // 2. تحلیل ریسک (Static + Semantic + Context)
+  // ارسال context به analyzeRisks برای بررسی فلگ‌های کوکی
+  const staticRisks = analyzeRisks(header, payload, source, context);
   const semanticRisks = semanticToSecurityIssues(claimAnalysis);
   const allIssues = [...staticRisks, ...semanticRisks];
 
@@ -62,19 +69,19 @@ const processToken = (raw: string, source: TokenSource, url: string, method: str
     securityIssues: allIssues,
     riskScore,
     claimAnalysis,
-    timeline: { // مقادیر اولیه، توسط engine آپدیت می‌شود
+    timeline: {
       firstSeen: Date.now(),
       lastSeen: Date.now(),
       usageCount: 1,
       seenInSources: [source],
       seenInUrls: [url],
-	urlHistory: [
-		{
-		  url,
-		  timestamp: Date.now(),
-		  source
-		}
-	],
+      urlHistory: [
+        {
+          url,
+          timestamp: Date.now(),
+          source
+        }
+      ],
       isRotated: false,
       rotationHistory: [],
       lifespanAnalysis: {} as any
@@ -119,26 +126,61 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
   ["requestHeaders"]
 );
 
-// 2. URL & Body (ساده شده برای brevity)
+// 2. URL & Body (تکمیل شده)
 chrome.webRequest.onBeforeRequest.addListener(
   (details) => {
-    // URL Params
+    // A. URL Params
     const urlObj = new URL(details.url);
     urlObj.searchParams.forEach(val => {
       extractJWTs(val).forEach(t => processToken(t, 'URL Parameter', details.url, details.method));
     });
 
-    // Body scan would go here (similar to v2 but calling processToken)
+    // B. Request Body Scan (IMPLEMENTED)
+    if (details.requestBody) {
+      // 1. Form Data
+      if (details.requestBody.formData) {
+        Object.values(details.requestBody.formData).forEach(values => {
+           values.forEach(val => {
+             extractJWTs(val).forEach(t => processToken(t, 'Request Body', details.url, details.method));
+           });
+        });
+      }
+
+      // 2. Raw Bytes (JSON, XML, etc.)
+      if (details.requestBody.raw) {
+        details.requestBody.raw.forEach(element => {
+          if (element.bytes) {
+            try {
+              const decoder = new TextDecoder('utf-8');
+              const text = decoder.decode(element.bytes);
+              const jwts = extractJWTs(text);
+              jwts.forEach(t => processToken(t, 'Request Body', details.url, details.method));
+            } catch (e) {
+              // Ignore decoding errors
+            }
+          }
+        });
+      }
+    }
   },
   { urls: ["<all_urls>"] },
   ["requestBody"]
 );
 
-// 3. Cookies
+// 3. Cookies (تکمیل شده با فلگ‌های امنیتی)
 chrome.cookies.onChanged.addListener((change) => {
   if (!change.removed) {
     extractJWTs(change.cookie.value).forEach(t => {
-      processToken(t, 'Cookie', change.cookie.domain, 'COOKIE');
+      // استخراج متادیتای کوکی
+      const context: ITokenContext = {
+        cookie: {
+          httpOnly: change.cookie.httpOnly,
+          secure: change.cookie.secure,
+          sameSite: change.cookie.sameSite
+        }
+      };
+      
+      processToken(t, 'Cookie', change.cookie.domain, 'COOKIE', context);
     });
   }
 });
@@ -157,10 +199,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     sendResponse({ success: true });
   }
   
-  // Handling content script findings
+  // Handling content script findings (WebSocket, Storage, DOM)
   if (msg.action === 'TOKENS_FOUND') {
     msg.tokens.forEach((t: any) => {
-      processToken(t.token, t.source, t.url || sender.tab?.url, 'UNKNOWN');
+      processToken(t.token, t.source, t.url || sender.tab?.url || '', 'UNKNOWN');
     });
   }
 

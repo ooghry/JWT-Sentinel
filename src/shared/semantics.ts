@@ -5,7 +5,9 @@ import {
   IPrivilegeAnalysis,
   IContextValidation,
   IClaimCoverage,
-  ISecurityIssue 
+  ISecurityIssue,
+  IOIDCAnalysis,
+  ITokenBindingAnalysis
 } from './types';
 
 /**
@@ -43,13 +45,19 @@ export const analyzeClaimSemantics = (
   const privilegeAnalysis = analyzePrivileges(payload);
   const contextValidation = validateContext(payload, domain);
   const claimCoverage = analyzeClaimCoverage(payload);
+  
+  // New Features
+  const oidcCompliance = analyzeOIDCCompliance(payload);
+  const tokenBinding = analyzeTokenBinding(payload);
 
   return {
     standardClaims,
     semanticIssues,
     privilegeAnalysis,
     contextValidation,
-    claimCoverage
+    claimCoverage,
+    oidcCompliance,
+    tokenBinding
   };
 };
 
@@ -431,6 +439,76 @@ const analyzeClaimCoverage = (payload: any): IClaimCoverage => {
 };
 
 /**
+ * (NEW) تحلیل انطباق با OIDC
+ */
+const analyzeOIDCCompliance = (payload: any): IOIDCAnalysis => {
+  // Required claims for strict OIDC ID Token
+  const required = ['iss', 'sub', 'aud', 'exp', 'iat'];
+  const missing = required.filter(k => !(k in payload));
+  
+  const issues: string[] = [];
+  
+  if (missing.length > 0) {
+    issues.push(`Missing OIDC required claims: ${missing.join(', ')}`);
+  }
+
+  // OIDC Specific rules
+  if (payload.iss && !/^https?:\/\//.test(payload.iss)) {
+    issues.push('Issuer (iss) should be a URL in OIDC');
+  }
+
+  // Nonce is required for implicit flow, good practice elsewhere
+  if (!payload.nonce && payload.at_hash) {
+    issues.push('Nonce missing but access token hash present');
+  }
+
+  // Calculate generic score
+  const score = Math.max(0, 100 - (missing.length * 20));
+
+  return {
+    isOIDC: missing.length === 0, // Simplified heuristics
+    missingRequiredClaims: missing,
+    complianceScore: score,
+    issues
+  };
+};
+
+/**
+ * (NEW) تحلیل اتصال توکن (Binding)
+ */
+const analyzeTokenBinding = (payload: any): ITokenBindingAnalysis => {
+  let mechanism: ITokenBindingAnalysis['mechanism'] = 'none';
+  let isBound = false;
+  const issues: string[] = [];
+
+  // 1. Confirmation Claim (cnf) - RFC 7800
+  if (payload.cnf) {
+    isBound = true;
+    mechanism = 'cnf';
+    if (payload.cnf.x5t) mechanism = 'mtls'; // Mutual TLS
+  }
+
+  // 2. DPoP (Demonstration of Proof-of-Possession)
+  if (payload.dpop_jkt) {
+    isBound = true;
+    mechanism = 'dpop';
+  }
+
+  if (!isBound) {
+    issues.push('Token is not bound to a client/session (Bearer Token)');
+    issues.push('Vulnerable to replay attacks if stolen');
+  } else {
+    issues.push(`Token is bound using ${mechanism}`);
+  }
+
+  return {
+    isBound,
+    mechanism,
+    issues
+  };
+};
+
+/**
  * تبدیل semantic issues به security issues
  */
 export const semanticToSecurityIssues = (analysis: IClaimAnalysis): ISecurityIssue[] => {
@@ -525,6 +603,30 @@ export const semanticToSecurityIssues = (analysis: IClaimAnalysis): ISecurityIss
       description: 'Non-standard claims with suspicious naming',
       confidence: 60,
       weight: 2
+    });
+  }
+
+  // (NEW) OIDC Issues
+  if (!analysis.oidcCompliance.isOIDC) {
+     issues.push({
+       severity: 'low',
+       code: 'OIDC_NON_COMPLIANT',
+       message: 'Not fully OIDC compliant',
+       description: analysis.oidcCompliance.issues.join('. '),
+       confidence: 50, // Might not aim to be OIDC
+       weight: 3
+     });
+  }
+
+  // (NEW) Token Binding Issues
+  if (!analysis.tokenBinding.isBound) {
+    issues.push({
+      severity: 'medium',
+      code: 'TOKEN_NOT_BOUND',
+      message: 'Token not bound to client (Bearer)',
+      description: 'If stolen, this token can be replayed anywhere. Consider DPoP or mTLS.',
+      confidence: 90,
+      weight: 12
     });
   }
 

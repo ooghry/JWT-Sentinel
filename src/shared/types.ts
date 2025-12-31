@@ -19,6 +19,15 @@ export interface ISecurityIssue {
   weight: number; // برای محاسبه risk score
 }
 
+// کانتکست اضافه برای اطلاعاتی که در خود توکن نیست (مثل فلگ کوکی)
+export interface ITokenContext {
+  cookie?: {
+    httpOnly: boolean;
+    secure: boolean;
+    sameSite: string; // "no_restriction" | "lax" | "strict" | "unspecified"
+  };
+}
+
 export interface ITokenData {
   id: string;
   raw: string;
@@ -46,7 +55,7 @@ export type TokenSource =
   | 'URL Parameter' 
   | 'Request Body' 
   | 'Response Body'
-  | 'WebSocket'; // <--- Added
+  | 'WebSocket';
 
 // ==================== Risk Scoring ====================
 
@@ -153,6 +162,8 @@ export interface IClaimAnalysis {
   privilegeAnalysis: IPrivilegeAnalysis;
   contextValidation: IContextValidation;
   claimCoverage: IClaimCoverage;
+  oidcCompliance: IOIDCAnalysis;      // NEW
+  tokenBinding: ITokenBindingAnalysis; // NEW
 }
 
 export interface IStandardClaimStatus {
@@ -195,6 +206,21 @@ export interface IClaimCoverage {
   coverageScore: number; // 0-100
   missingRecommended: string[];
   unusualClaims: string[];
+}
+
+// NEW: OIDC Analysis
+export interface IOIDCAnalysis {
+  isOIDC: boolean;
+  missingRequiredClaims: string[];
+  complianceScore: number;
+  issues: string[];
+}
+
+// NEW: Token Binding Analysis
+export interface ITokenBindingAnalysis {
+  isBound: boolean;
+  mechanism: 'none' | 'dpop' | 'mtls' | 'cnf' | 'unknown';
+  issues: string[];
 }
 
 // ==================== Diff & Change Detection ====================
