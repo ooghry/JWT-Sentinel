@@ -14,6 +14,11 @@ export interface IJWTHeader {
   [key: string]: any;
 }
 
+export interface ISecurityStandards {
+  asvs?: string[];    // OWASP ASVS Codes (e.g., "V6.2.4", "V2.1.5")
+  jwtBcp?: string[];  // JWT Best Current Practices (e.g., "Untrusted Header Parameters")
+}
+
 export interface ISecurityIssue {
   severity: 'critical' | 'high' | 'medium' | 'low' | 'info';
   code: string;
@@ -21,6 +26,7 @@ export interface ISecurityIssue {
   description?: string;
   confidence: number; // 0-100
   weight: number; // برای محاسبه risk score
+  standards?: ISecurityStandards; // Added for OWASP/BCP mapping
 }
 
 // کانتکست اضافه برای اطلاعاتی که در خود توکن نیست (مثل فلگ کوکی)

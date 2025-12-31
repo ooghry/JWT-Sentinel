@@ -4,7 +4,7 @@ import { RiskScoreCard } from './RiskScoreCard';
 import { TimelineView } from './TimelineView';
 import { formatJSON, copyToClipboard } from '../../../shared/utils';
 import { TokenActivity } from './TokenActivity';
-import { Lock } from 'lucide-react';
+import { Lock, ShieldCheck, BookOpen } from 'lucide-react';
 
 interface Props {
   token: ITokenData;
@@ -18,7 +18,7 @@ export const TokenDetails: React.FC<Props> = ({ token, onClose, onSendToRepeater
 
   const isJWE = token.tokenType === 'JWE';
 
-  // تابع تولید متن برای هوش مصنوعی (Updated for JWE)
+  // تابع تولید متن برای هوش مصنوعی (Updated for Standards)
   const handleCopyIssues = async () => {
     if (token.securityIssues.length === 0) return;
 
@@ -28,10 +28,14 @@ export const TokenDetails: React.FC<Props> = ({ token, onClose, onSendToRepeater
       isJWE ? `- Encryption: ${token.header.enc}` : '',
       `- Source: ${token.source}`,
       !isJWE ? `- Privilege Level: ${token.claimAnalysis.privilegeAnalysis.privilegeLevel}` : '',
-      `\nIt has the following security issues. Please explain the risks and provide remediation steps for each:`,
-      `\n${token.securityIssues.map((issue, index) => (
-        `${index + 1}. [${issue.severity.toUpperCase()}] ${issue.message}\n   Code: ${issue.code}\n   Description: ${issue.description}`
-      )).join('\n\n')}`
+      `\nIt has the following security issues. Please explain the risks, referenced standards, and provide remediation steps for each:`,
+      `\n${token.securityIssues.map((issue, index) => {
+         const standards = [];
+         if (issue.standards?.asvs?.length) standards.push(`ASVS: ${issue.standards.asvs.join(', ')}`);
+         if (issue.standards?.jwtBcp?.length) standards.push(`JWT BCP: ${issue.standards.jwtBcp.join(', ')}`);
+         
+         return `${index + 1}. [${issue.severity.toUpperCase()}] ${issue.message}\n   Code: ${issue.code}\n   Description: ${issue.description}\n   ${standards.length ? `Standards: ${standards.join(' | ')}` : ''}`;
+      }).join('\n\n')}`
     ].join('\n');
 
     await copyToClipboard(promptText);
@@ -136,6 +140,24 @@ export const TokenDetails: React.FC<Props> = ({ token, onClose, onSendToRepeater
                         <span className="text-xs opacity-75">{issue.code}</span>
                       </div>
                       <p className="text-xs mt-1 opacity-80">{issue.description}</p>
+                      
+                      {/* Standards Badges */}
+                      {(issue.standards?.asvs || issue.standards?.jwtBcp) && (
+                        <div className="flex flex-wrap gap-2 mt-3 pt-2 border-t border-white/10">
+                          {issue.standards.asvs?.map(std => (
+                            <div key={std} className="flex items-center gap-1 text-[10px] bg-black/20 px-1.5 py-0.5 rounded border border-white/10 opacity-90" title="OWASP ASVS Standard">
+                              <ShieldCheck className="w-3 h-3" />
+                              <span className="font-mono">ASVS {std}</span>
+                            </div>
+                          ))}
+                          {issue.standards.jwtBcp?.map(std => (
+                            <div key={std} className="flex items-center gap-1 text-[10px] bg-black/20 px-1.5 py-0.5 rounded border border-white/10 opacity-90" title="JWT Best Current Practice">
+                              <BookOpen className="w-3 h-3" />
+                              <span className="font-mono">BCP: {std}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   ))}
                   {token.securityIssues.length === 0 && (

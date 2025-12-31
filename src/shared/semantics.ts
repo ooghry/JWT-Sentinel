@@ -564,7 +564,7 @@ const analyzeTokenBinding = (payload: any): ITokenBindingAnalysis => {
 };
 
 /**
- * تبدیل semantic issues به security issues
+ * تبدیل semantic issues به security issues با نگاشت استانداردها
  */
 export const semanticToSecurityIssues = (analysis: IClaimAnalysis): ISecurityIssue[] => {
   const issues: ISecurityIssue[] = [];
@@ -576,13 +576,25 @@ export const semanticToSecurityIssues = (analysis: IClaimAnalysis): ISecurityIss
 
   // از semantic issues
   analysis.semanticIssues.forEach(si => {
+    let asvs: string[] = ['V2.1.5'];
+    let jwtBcp: string[] = ['Claims Validation'];
+
+    if (si.issue.toLowerCase().includes('sensitive')) {
+       asvs = ['V3.3.1', 'V2.1.5'];
+       jwtBcp = ['Private Claims'];
+    } else if (si.issue.toLowerCase().includes('wildcard') || si.issue.toLowerCase().includes('privilege')) {
+       asvs = ['V4.1.1'];
+       jwtBcp = ['Claims Validation'];
+    }
+
     issues.push({
       severity: si.severity,
       code: `SEMANTIC_${si.claim.toUpperCase()}`,
       message: si.issue,
       description: si.recommendation,
       confidence: 80,
-      weight: si.severity === 'critical' ? 25 : si.severity === 'high' ? 15 : si.severity === 'medium' ? 8 : 3
+      weight: si.severity === 'critical' ? 25 : si.severity === 'high' ? 15 : si.severity === 'medium' ? 8 : 3,
+      standards: { asvs, jwtBcp }
     });
   });
 
@@ -594,7 +606,8 @@ export const semanticToSecurityIssues = (analysis: IClaimAnalysis): ISecurityIss
       message: `Wildcard privileges in: ${analysis.privilegeAnalysis.wildcardClaims.join(', ')}`,
       description: 'Wildcard permissions grant excessive access',
       confidence: 95,
-      weight: 18
+      weight: 18,
+      standards: { asvs: ['V4.1.1'], jwtBcp: ['Claims Validation'] }
     });
   }
 
@@ -605,7 +618,8 @@ export const semanticToSecurityIssues = (analysis: IClaimAnalysis): ISecurityIss
       message: 'Superuser/root level privileges detected',
       description: 'Token has maximum privilege level',
       confidence: 90,
-      weight: 20
+      weight: 20,
+      standards: { asvs: ['V4.1.1'], jwtBcp: ['Claims Validation'] }
     });
   }
 
@@ -616,7 +630,8 @@ export const semanticToSecurityIssues = (analysis: IClaimAnalysis): ISecurityIss
       message: pattern,
       description: 'Suspicious privilege pattern detected',
       confidence: 70,
-      weight: 10
+      weight: 10,
+      standards: { asvs: ['V4.1.1'], jwtBcp: ['Claims Validation'] }
     });
   });
 
@@ -628,7 +643,8 @@ export const semanticToSecurityIssues = (analysis: IClaimAnalysis): ISecurityIss
       message: 'Token issuer does not match request domain',
       description: 'Token may be used across domains or misconfigured',
       confidence: 75,
-      weight: 10
+      weight: 10,
+      standards: { asvs: ['V2.1.7'], jwtBcp: ['Issuer Check'] }
     });
   }
 
@@ -639,7 +655,8 @@ export const semanticToSecurityIssues = (analysis: IClaimAnalysis): ISecurityIss
       message: 'Audience contains wildcard',
       description: 'Token accepted by any audience',
       confidence: 95,
-      weight: 15
+      weight: 15,
+      standards: { asvs: ['V2.1.6'], jwtBcp: ['Audience Check'] }
     });
   }
 
@@ -651,7 +668,8 @@ export const semanticToSecurityIssues = (analysis: IClaimAnalysis): ISecurityIss
       message: `Low claim coverage (${analysis.claimCoverage.coverageScore}%)`,
       description: `Missing: ${analysis.claimCoverage.missingRecommended.join(', ')}`,
       confidence: 100,
-      weight: 5
+      weight: 5,
+      standards: { asvs: ['V2.1.5'], jwtBcp: ['Claims Validation'] }
     });
   }
 
@@ -662,7 +680,8 @@ export const semanticToSecurityIssues = (analysis: IClaimAnalysis): ISecurityIss
       message: `Unusual claims: ${analysis.claimCoverage.unusualClaims.join(', ')}`,
       description: 'Non-standard claims with suspicious naming',
       confidence: 60,
-      weight: 2
+      weight: 2,
+      standards: { asvs: ['V5.3.1'], jwtBcp: ['Claims Validation'] }
     });
   }
 
@@ -674,7 +693,8 @@ export const semanticToSecurityIssues = (analysis: IClaimAnalysis): ISecurityIss
        message: 'Not fully OIDC compliant',
        description: analysis.oidcCompliance.issues.join('. '),
        confidence: 50, // Might not aim to be OIDC
-       weight: 3
+       weight: 3,
+       standards: { asvs: ['V2.1.1'], jwtBcp: ['Standards Compliance'] }
      });
   }
 
@@ -686,7 +706,8 @@ export const semanticToSecurityIssues = (analysis: IClaimAnalysis): ISecurityIss
       message: 'Token not bound to client (Bearer)',
       description: 'If stolen, this token can be replayed anywhere. Consider DPoP or mTLS.',
       confidence: 90,
-      weight: 12
+      weight: 12,
+      standards: { asvs: ['V2.3.2'], jwtBcp: ['Token Binding'] }
     });
   }
 
